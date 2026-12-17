@@ -25,6 +25,8 @@ class FakeBroker:
                  currency: str = "USD", commission_per_lot: float = 0.0, real: bool = False) -> None:
         self.now = pd.Timestamp(now, tz="UTC")
         self.balance, self.currency, self.real = balance, currency, real
+        self.server = "Fake"
+        self.account_trade_mode: Optional[int] = None
         self.commission_per_lot = commission_per_lot
         self.equity_override: Optional[float] = None
         self.initialized = False
@@ -91,8 +93,11 @@ class FakeBroker:
             return None
         floating = sum(p.profit for p in self.positions)
         equity = self.equity_override if self.equity_override is not None else self.balance + floating
-        return SimpleNamespace(login=1, server="Fake", currency=self.currency, balance=self.balance, equity=equity,
-                               margin_free=equity, leverage=500, trade_allowed=True, trade_mode=2 if self.real else 0)
+        trade_mode = self.account_trade_mode
+        if trade_mode is None:
+            trade_mode = 2 if self.real else 0
+        return SimpleNamespace(login=1, server=self.server, currency=self.currency, balance=self.balance, equity=equity,
+                               margin_free=equity, leverage=500, trade_allowed=True, trade_mode=trade_mode)
 
     def symbol_info_tick(self, name):
         if name not in self.quotes:

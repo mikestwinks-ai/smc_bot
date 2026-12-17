@@ -87,6 +87,9 @@ class ExecutionSystem:
                                                   component="trade_management", error=str(exc))
         for action in rep.actions:
             action_type = str(action.kind).lower()
+            if self.config.execution.demo_acceptance_enabled:
+                log.info("DEMO ACCEPTANCE management %s ticket=%s confirmed=%s reason=%s",
+                         action.kind, action.target, action.ok, action.note)
             event_type = ("order_canceled" if "cancel" in action_type else
                           "position_modified" if any(word in action_type for word in ("stop", "partial", "close"))
                           else "management_action")
@@ -95,6 +98,7 @@ class ExecutionSystem:
                 idempotency_key=f"management:{self.gateway.now().isoformat()}:{action.kind}:{action.target}:{action.note}",
                 correlation_id=str(action.target), action=action.kind, target=action.target,
                 succeeded=action.ok, note=action.note,
+                demo_acceptance=self.config.execution.demo_acceptance_enabled,
             )
         try:
             if self._reconciliation_due():

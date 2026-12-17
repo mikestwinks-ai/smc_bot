@@ -23,6 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # Phrase that must be present in SMC_LIVE_CONFIRM before live orders can be enabled.
 LIVE_CONFIRM_PHRASE = "I_ACCEPT_LIVE_ORDER_RISK"
+DEMO_ACCEPTANCE_SERVER = "Exness-MT5Trial9"
 # Hard ceiling on per-trade risk, independent of configuration.
 ABSOLUTE_MAX_RISK_PCT = 1.0
 
@@ -282,6 +283,8 @@ class ExecutionConfig:
     # LIVE ORDER SUBMISSION IS OFF BY DEFAULT. Turning it on needs BOTH env vars
     # (see load_config): SMC_LIVE_EXECUTION=true and SMC_LIVE_CONFIRM=<confirmation phrase>.
     live_enabled: bool = False
+    demo_acceptance_enabled: bool = False
+    demo_acceptance_symbol: str = ""
     allow_real_account: bool = False  # even when live, REAL accounts need SMC_ALLOW_REAL_ACCOUNT=true
     allow_market_entries: bool = True  # price already inside the zone -> market order
     allow_stop_entries: bool = False  # buy/sell STOP entries (breakout style); off by default
@@ -501,6 +504,11 @@ class BotConfig:
                 or nw.retry_minutes <= 0 or nw.max_calendar_age_hours <= 0:
             errors.append("news: lock minutes >= 0 and refresh/retry/max-age > 0 required.")
         ex = self.execution
+        if ex.demo_acceptance_enabled:
+            if not ex.demo_acceptance_symbol:
+                errors.append("SMC_DEMO_ACCEPTANCE=true needs SMC_DEMO_ACCEPTANCE_SYMBOL.")
+            elif ex.demo_acceptance_symbol not in {s.name for s in self.enabled_symbols}:
+                errors.append("SMC_DEMO_ACCEPTANCE_SYMBOL must name one enabled canonical symbol.")
         if ex.max_send_attempts < 1 or ex.take_profit_target_index < 0 or ex.max_structure_age_bars < 1:
             errors.append("execution: max_send_attempts >= 1, take_profit_target_index >= 0, max_structure_age_bars >= 1.")
         if self.journal.reconciliation_interval_seconds <= 0:
@@ -540,6 +548,8 @@ def load_config() -> BotConfig:
     # Live order submission needs an explicit, double opt-in. Anything else = dry-run.
     cfg.execution.live_enabled = (_env_bool("SMC_LIVE_EXECUTION", False)
                                   and _env_str("SMC_LIVE_CONFIRM") == LIVE_CONFIRM_PHRASE)
+    cfg.execution.demo_acceptance_enabled = _env_bool("SMC_DEMO_ACCEPTANCE", False)
+    cfg.execution.demo_acceptance_symbol = _env_str("SMC_DEMO_ACCEPTANCE_SYMBOL").upper()
     cfg.execution.allow_real_account = _env_bool("SMC_ALLOW_REAL_ACCOUNT", False)
     cfg.journal.database_path = Path(_env_str("SMC_JOURNAL_DB", str(cfg.journal.database_path)))
     cfg.logging.level = _env_str("LOG_LEVEL", "INFO").upper()

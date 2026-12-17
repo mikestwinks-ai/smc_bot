@@ -34,6 +34,7 @@ FILL_FOK, FILL_IOC, FILL_RETURN = 0, 1, 2
 TIME_GTC, TIME_SPECIFIED = 0, 2
 DEAL_ENTRY_IN, DEAL_ENTRY_OUT, DEAL_ENTRY_INOUT, DEAL_ENTRY_OUT_BY = 0, 1, 2, 3
 DEAL_TYPE_BUY, DEAL_TYPE_SELL = 0, 1
+ACCOUNT_TRADE_MODE_DEMO = 0
 ACCOUNT_TRADE_MODE_REAL = 2
 RET_REQUOTE, RET_REJECT, RET_PRICE_CHANGED = 10004, 10006, 10020
 RET_PLACED, RET_DONE, RET_DONE_PARTIAL = 10008, 10009, 10010
@@ -167,11 +168,14 @@ class MT5Gateway:
         info = self._mt5.account_info()
         if info is None:
             raise MT5DataError(f"account_info() failed: {self._mt5.last_error()}")
+        raw_trade_mode = getattr(info, "trade_mode", None)
+        trade_mode = int(raw_trade_mode) if raw_trade_mode is not None else None
         result = AccountState(
             login=int(info.login), currency=str(info.currency), balance=float(info.balance),
             equity=float(info.equity), margin_free=float(info.margin_free), leverage=int(info.leverage),
             trade_allowed=bool(getattr(info, "trade_allowed", True)),
-            is_real=int(getattr(info, "trade_mode", 0)) == ACCOUNT_TRADE_MODE_REAL, fetched_at=self.now())
+            is_real=trade_mode == ACCOUNT_TRADE_MODE_REAL, fetched_at=self.now(),
+            server=str(getattr(info, "server", "")), trade_mode=trade_mode)
         self._last_account = result
         return result
 

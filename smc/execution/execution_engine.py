@@ -14,19 +14,21 @@ first, and a retry only happens after ``uncertain_hold_seconds`` with nothing fo
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
+from dataclasses import replace
 from enum import Enum
 from typing import Any, Optional
 
 import pandas as pd
 
-from smc.config import BotConfig
+from smc.config import DEMO_ACCEPTANCE_SERVER, BotConfig
 from smc.core.exceptions import SMCBotError
 from smc.execution import order_builder as ob
 from smc.execution import state_store as st
 from smc.execution.fills import FillRegistrar, exec_key
 from smc.execution.kill_switch import KillSwitch
-from smc.execution.mt5_gateway import MT5Gateway, SendStatus
+from smc.execution.mt5_gateway import ACCOUNT_TRADE_MODE_DEMO, MT5Gateway, SendStatus
 from smc.execution.state_store import StateStore
 from smc.execution.validation import EXECUTABLE, PlanValidator, ValidatedOrder
 from smc.journal.store import JournalStore
@@ -140,7 +142,18 @@ class ExecutionEngine:
                 return ExecResult(pid, Outcome.REJECTED, ["final re-validation failed: " + "; ".join(reasons)])
 
             chk = self._gw.check(prep.request)
+            if self._journal is not None:
+                self._journal.record_event_best_effort(
+                    "order_check", occurred_at=now2,
+                    idempotency_key=f"order-check:{exec_key(plan.plan_id, plan.created_at)}:{now2.isoformat()}",
+                    correlation_id=exec_key(plan.plan_id, plan.created_at), plan_id=pid,
+                    symbol=plan.symbol, passed=chk.ok, retcode=chk.retcode, broker_comment=chk.comment,
+                    volume=prep.sizing.volume, stop_loss=prep.validated.sl, take_profit=prep.validated.tp,
+                )
             if not chk.ok:
+                if self._cfg.execution.demo_acceptance_enabled:
+                    log.error("DEMO ACCEPTANCE order_check rejected for %s: retcode=%s reason=%s",
+                              pid, chk.retcode, chk.comment)
                 return ExecResult(pid, Outcome.REJECTED,
                                   [f"MT5 order_check refused (retcode {chk.retcode}): {chk.comment}"])
             if not self._gw.live:
@@ -156,6 +169,27 @@ class ExecutionEngine:
 
     # ---------------------------------------------------------------- gates
     def _live_gate(self) -> list[str]:
+        if self._cfg.execution.demo_acceptance_enabled:
+            if not self._gw.live:
+                reason = "demo acceptance requested but live execution confirmation gates are not satisfied"
+                log.error("DEMO ACCEPTANCE blocked: %s", reason)
+                return [reason]
+            acct = self._gw.account()
+            if acct.is_real:
+                reason = "demo acceptance mode refuses REAL accounts"
+                log.error("DEMO ACCEPTANCE blocked: %s (server=%s)", reason, acct.server or "unknown")
+                return [reason]
+            if acct.trade_mode != ACCOUNT_TRADE_MODE_DEMO:
+                reason = f"demo acceptance requires an MT5 DEMO account (trade_mode={acct.trade_mode})"
+                log.error("DEMO ACCEPTANCE blocked: %s (server=%s)", reason, acct.server or "unknown")
+                return [reason]
+            if acct.server.casefold() != DEMO_ACCEPTANCE_SERVER.casefold():
+                reason = f"unexpected demo server {acct.server or 'unknown'}; expected {DEMO_ACCEPTANCE_SERVER}"
+                log.error("DEMO ACCEPTANCE blocked: %s", reason)
+                return [reason]
+            log.info("DEMO ACCEPTANCE active: account_type=demo server=%s symbol=%s",
+                     acct.server, self._cfg.execution.demo_acceptance_symbol)
+            return []
         if not self._gw.live:
             return []
         acct = self._gw.account()
@@ -164,6 +198,9 @@ class ExecutionEngine:
         return []
 
     def _prepare(self, plan: Plan, now: pd.Timestamp, final: bool = False) -> tuple[Optional[_Prepared], list[str]]:
+        acceptance = self._cfg.execution.demo_acceptance_enabled
+        if acceptance and plan.symbol != self._cfg.execution.demo_acceptance_symbol:
+            return None, [f"demo acceptance permits only {self._cfg.execution.demo_acceptance_symbol}"]
         sym = self._gw.symbol_config(plan.symbol)
         ok, why = self._clock.entries_allowed(now, sym)
         if not ok:
@@ -181,6 +218,11 @@ class ExecutionEngine:
                 )
             if lock.locked:
                 return None, [f"news lock: {lock.message()}"]
+        if acceptance:
+            positions = self._gw.positions(only_bot=False)
+            pending = self._gw.pending_orders(only_bot=False)
+            if positions or pending:
+                return None, ["demo acceptance requires no existing open positions or pending orders on the account"]
         broker = self._gw.broker_symbol(plan.symbol)
         account: AccountState = self._gw.account()
         spec: SymbolSpec = self._gw.symbol_spec(broker)
@@ -211,6 +253,15 @@ class ExecutionEngine:
             )
         if not decision.approved or decision.sizing is None:
             return None, ["risk: " + r for r in decision.reasons]
+        sizing = decision.sizing
+        if acceptance:
+            if sizing.volume < spec.volume_min:
+                return None, ["demo acceptance risk sizing is below the broker minimum volume"]
+            sizing = replace(
+                sizing,
+                volume=spec.volume_min,
+                actual_risk=spec.volume_min * sizing.loss_per_lot,
+            )
 
         expiry = None
         if o.kind is not OrderKind.MARKET and self._cfg.execution.pending_expire_at_cutoff:
@@ -220,9 +271,15 @@ class ExecutionEngine:
                 exp_utc = nxt  # broker-side backstop: the order cannot rest into the next news lock
             expiry = self._gw.to_server_datetime(exp_utc) if exp_utc is not None else None
         key = exec_key(plan.plan_id, plan.created_at)
-        req = ob.build_entry(o.kind, is_buy, broker, decision.sizing.volume, o.entry, o.sl, o.tp, spec,
+        req = ob.build_entry(o.kind, is_buy, broker, sizing.volume, o.entry, o.sl, o.tp, spec,
                              self._gw.magic, self._cfg.execution.max_slippage_points, key, expiry)
-        return _Prepared(req, o, decision.sizing, broker), []
+        if acceptance and (
+            not math.isfinite(float(req["sl"])) or float(req["sl"]) <= 0
+            or not math.isfinite(float(req["tp"])) or float(req["tp"]) <= 0
+            or abs(float(req["volume"]) - spec.volume_min) > 1e-9
+        ):
+            return None, ["demo acceptance requires valid stop-loss, take-profit, and broker-minimum volume"]
+        return _Prepared(req, o, sizing, broker), []
 
     # ------------------------------------------------------------- reconcile
     def _find_in_mt5(self, key: str, now: pd.Timestamp):
@@ -293,9 +350,14 @@ class ExecutionEngine:
                 idempotency_key=f"order-submit:{key}:{int(prev.get('attempts', 0)) + 1}",
                 plan_id=pid, symbol=plan.symbol, direction=plan.direction.value,
                 volume=prep.sizing.volume, order_kind=prep.validated.kind.value,
+                demo_acceptance=self._cfg.execution.demo_acceptance_enabled,
             )
         res = self._gw.send(req)
         base = dict(request=req, sizing=prep.sizing, volume=prep.sizing.volume)
+        if self._cfg.execution.demo_acceptance_enabled:
+            log.info("DEMO ACCEPTANCE broker response: status=%s retcode=%s order=%s deal=%s volume=%.2f comment=%s",
+                     res.status.value, res.retcode, res.order or "none", res.deal or "none", res.volume,
+                     res.comment or "none")
 
         if res.status in (SendStatus.DONE, SendStatus.PARTIAL, SendStatus.PLACED):
             if self._journal is not None:
@@ -305,6 +367,7 @@ class ExecutionEngine:
                     plan_id=pid, order_ticket=res.order or None, deal_ticket=res.deal or None,
                     symbol=plan.symbol, direction=plan.direction.value, volume=res.volume, price=res.price,
                     broker_status=res.status.value,
+                    demo_acceptance=self._cfg.execution.demo_acceptance_enabled,
                 )
             if prep.validated.kind is OrderKind.MARKET:
                 return self._confirm_market(plan, key, res, now, base)

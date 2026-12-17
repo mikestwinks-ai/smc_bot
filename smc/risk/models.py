@@ -25,6 +25,8 @@ class AccountState:
     trade_allowed: bool
     is_real: bool
     fetched_at: pd.Timestamp
+    server: str = ""
+    trade_mode: Optional[int] = None
 
 
 @dataclass(frozen=True)

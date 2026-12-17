@@ -30,7 +30,8 @@ from smc.risk.models import AccountState, DealInfo, ExposureSnapshot, TradeOutco
 from smc.risk.sessions import SessionClock
 from smc.utils.logger import get_logger
 
-if TYPE_CHECKING:  # runtime import would be circular (the gateway imports smc.risk.models)
+# runtime import would be circular (the gateway imports smc.risk.models)
+if TYPE_CHECKING:
     from smc.execution.mt5_gateway import MT5Gateway
     from smc.execution.state_store import StateStore
 
@@ -52,7 +53,8 @@ def fold_outcomes(deals: list[DealInfo]) -> list[TradeOutcome]:
         if vol_in <= 0 or vol_out < vol_in - 1e-9:
             continue  # still open (or partially closed)
         out.append(TradeOutcome(
-            position_id=pid, symbol=ds[0].symbol, opened_at=min(d.time for d in ds if d.is_entry),
+            position_id=pid, symbol=ds[0].symbol, opened_at=min(
+                d.time for d in ds if d.is_entry),
             closed_at=max(d.time for d in ds if d.is_exit), net=sum(d.net for d in ds)))
     return sorted(out, key=lambda t: t.closed_at)
 
@@ -71,7 +73,8 @@ class ExposureTracker:
         day_key = self._clock.trading_day_key(now)
         day_start = self._clock.trading_day_start_utc(now)
         positions, pending = self._gw.positions(), self._gw.pending_orders()
-        deals = self._gw.deals(day_start - pd.Timedelta(days=1), now + pd.Timedelta(hours=1))
+        deals = self._gw.deals(
+            day_start - pd.Timedelta(days=1), now + pd.Timedelta(hours=1))
 
         today_all = [d for d in deals if d.time >= day_start]
         baseline = self._state.get_baseline(day_key)
@@ -86,7 +89,8 @@ class ExposureTracker:
         bot_deals = [d for d in deals if d.magic == magic and d.is_trade]
         bot_today = [d for d in bot_deals if d.time >= day_start]
         opened_ids = {d.position_id for d in bot_today if d.is_entry}
-        closed_today = [t for t in fold_outcomes(bot_deals) if t.closed_at >= day_start]
+        closed_today = [t for t in fold_outcomes(
+            bot_deals) if t.closed_at >= day_start]
 
         streak = 0
         for t in reversed(closed_today):
@@ -97,7 +101,8 @@ class ExposureTracker:
         realised = sum(d.net for d in bot_today)
         if baseline > 0:
             realised_loss_pct = max(0.0, -realised) / baseline * 100.0
-            total_dd_pct = max(0.0, baseline - account.equity) / baseline * 100.0
+            total_dd_pct = max(
+                0.0, baseline - account.equity) / baseline * 100.0
         else:  # unusable baseline -> fail closed
             realised_loss_pct = total_dd_pct = 100.0
         result = ExposureSnapshot(

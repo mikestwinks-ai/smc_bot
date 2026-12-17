@@ -125,9 +125,17 @@ positions and calls MT5 `order_check`, but never calls `order_send`. `MT5Gateway
 1. `pytest -q` (no broker needed) and `python demo_phase4.py` (fake broker only).
 2. Copy `.env.example` to `.env`, fill MT5 login **locally** (never paste credentials anywhere), leave `SMC_LIVE_*` empty.
 3. `python main.py --once` against a **demo** account: you will see `DRY-RUN` and what *would* be sent.
-4. To place real DEMO orders: set `SMC_LIVE_EXECUTION=true` and `SMC_LIVE_CONFIRM=I_ACCEPT_LIVE_ORDER_RISK`.
-   REAL accounts stay refused unless `SMC_ALLOW_REAL_ACCOUNT=true`.
-5. Emergency stop: create a file called `KILL_SWITCH` in the project folder (delete it to release).
+4. Normal live order submission needs `SMC_LIVE_EXECUTION=true` and
+   `SMC_LIVE_CONFIRM=I_ACCEPT_LIVE_ORDER_RISK`. REAL accounts stay refused unless
+   `SMC_ALLOW_REAL_ACCOUNT=true`.
+5. For a restricted demo acceptance run, additionally set `SMC_DEMO_ACCEPTANCE=true` and
+   `SMC_DEMO_ACCEPTANCE_SYMBOL` to exactly one enabled canonical symbol (for example `XAUUSD`).
+   This separate mode refuses real accounts and servers other than `Exness-MT5Trial9`, requires no
+   existing account positions or pending orders, uses the broker's minimum volume, and requires valid
+   stop-loss and take-profit. Existing plan, session, news, risk, kill-switch, order-check, and
+   uncertain-send reconciliation safeguards still apply. The mode is opt-in and does not send an order
+   until all gates pass.
+6. Emergency stop: create a file called `KILL_SWITCH` in the project folder (delete it to release).
 
 ## Phase 5 - economic calendar, news guard, scenarios, Telegram
 

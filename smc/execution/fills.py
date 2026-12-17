@@ -68,7 +68,7 @@ class FillRegistrar:
                 idempotency_key=f"position-open:{pos.ticket}", plan_id=mp.plan_id,
                 position_id=pos.ticket, symbol=mp.symbol, direction="buy" if pos.is_buy else "sell",
                 volume=pos.volume, price=pos.price_open, stop_loss=mp.initial_sl, take_profit=mp.tp,
-                adopted=adopted,
+                adopted=adopted, demo_acceptance=self._cfg.execution.demo_acceptance_enabled,
             )
         plan_id = mp.plan_id
         try:
@@ -78,9 +78,10 @@ class FillRegistrar:
                                        f"executed: MT5 position {pos.ticket} {pos.volume} lots @ {pos.price_open}")
         except KeyError:
             pass
-        log.info("POSITION REGISTERED %s ticket=%s %s %.2f lots @ %s SL %s%s", plan_id, pos.ticket,
-                 "BUY" if pos.is_buy else "SELL", pos.volume, pos.price_open, mp.initial_sl,
-                 " (adopted: risk basis = current SL)" if adopted else "")
+        log.info("%sPOSITION REGISTERED %s ticket=%s %s %.2f lots @ %s SL %s%s",
+                 "DEMO ACCEPTANCE " if self._cfg.execution.demo_acceptance_enabled else "",
+                 plan_id, pos.ticket, "BUY" if pos.is_buy else "SELL", pos.volume, pos.price_open,
+                 mp.initial_sl, " (adopted: risk basis = current SL)" if adopted else "")
         return mp
 
     def _canonical(self, broker_symbol: str) -> Optional[str]:

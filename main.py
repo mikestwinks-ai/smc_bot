@@ -118,7 +118,11 @@ def run(once: bool) -> int:
                   max_bytes=config.logging.max_bytes, backup_count=config.logging.backup_count,
                   console=config.logging.console)
     log = get_logger("main")
-    mode = "LIVE ORDERS ENABLED" if config.execution.live_enabled else "DRY-RUN (no orders are sent)"
+    mode = (
+        f"DEMO ACCEPTANCE requested for {config.execution.demo_acceptance_symbol or 'no symbol configured'}"
+        if config.execution.demo_acceptance_enabled else
+        ("LIVE ORDERS ENABLED" if config.execution.live_enabled else "DRY-RUN (no orders are sent)")
+    )
     log.info("SMC bot %s starting - %s - strategy timezone %s", __version__, mode, config.sessions.cutoff_timezone)
 
     try:

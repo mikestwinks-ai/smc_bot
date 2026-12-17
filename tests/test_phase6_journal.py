@@ -32,12 +32,15 @@ def test_migrations_preserve_existing_events_and_use_utc(tmp_path):
     db.close()
 
     journal = JournalStore(path)
-    assert journal._db.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert journal._db.execute("PRAGMA user_version").fetchone()[0] == 4
     assert journal.recent_events()[0]["event_id"] == "old"
-    journal.record_event("test", occurred_at=pd.Timestamp("2026-01-02"), idempotency_key="same-key")
-    journal.record_event("test-duplicate", occurred_at=pd.Timestamp("2026-01-02"), idempotency_key="same-key")
+    journal.record_event("test", occurred_at=pd.Timestamp(
+        "2026-01-02"), idempotency_key="same-key")
+    journal.record_event(
+        "test-duplicate", occurred_at=pd.Timestamp("2026-01-02"), idempotency_key="same-key")
     rows = journal.events()
-    assert len([event for event in rows if event["idempotency_key"] == "same-key"]) == 1
+    assert len(
+        [event for event in rows if event["idempotency_key"] == "same-key"]) == 1
     assert rows[-1]["occurred_at"].endswith("+00:00")
     journal.close()
 
@@ -95,22 +98,29 @@ def test_reconciliation_keeps_open_positions_and_fails_without_partial_commit(tm
     open_position = env.broker.add_open_position(
         "XAUUSDm", True, 0.2, 118.0, 112.0, 150.0, env.cfg.execution.magic_number,
     )
-    env.broker._close({"position": open_position.ticket, "volume": 0.1, "price": 119.0}, False)
-    other = env.broker.add_open_position("XAUUSDm", False, 0.2, 118.0, 122.0, 100.0, 777)
+    env.broker._close({"position": open_position.ticket,
+                      "volume": 0.1, "price": 119.0}, False)
+    other = env.broker.add_open_position(
+        "XAUUSDm", False, 0.2, 118.0, 122.0, 100.0, 777)
     result = env.system.reconcile_history()
     assert result.positions_seen == 1
-    assert env.system.journal.current_positions(1, env.cfg.execution.magic_number)[0]["ticket"] == open_position.ticket
-    trade = next(row for row in env.system.journal.trades() if row["position_id"] == open_position.ticket)
+    assert env.system.journal.current_positions(1, env.cfg.execution.magic_number)[
+        0]["ticket"] == open_position.ticket
+    trade = next(row for row in env.system.journal.trades()
+                 if row["position_id"] == open_position.ticket)
     assert trade["status"] == "open"
     assert trade["volume_closed"] == pytest.approx(0.1)
-    assert all(row["position_id"] != other.ticket for row in env.system.journal.trades())
+    assert all(row["position_id"] !=
+               other.ticket for row in env.system.journal.trades())
 
     before_runs = len(env.system.journal.reconciliation_runs())
-    env.broker.history_orders_get = lambda *args, **kwargs: (_ for _ in ()).throw(ConnectionError("offline"))
+    env.broker.history_orders_get = lambda *args, **kwargs: (
+        _ for _ in ()).throw(ConnectionError("offline"))
     with pytest.raises(MT5DataError, match="history_orders_get raised"):
         env.system.reconcile_history()
     assert len(env.system.journal.reconciliation_runs()) == before_runs
-    assert env.system.journal.current_positions(1, env.cfg.execution.magic_number)[0]["ticket"] == open_position.ticket
+    assert env.system.journal.current_positions(1, env.cfg.execution.magic_number)[
+        0]["ticket"] == open_position.ticket
     env.system.close()
 
 
@@ -121,7 +131,8 @@ def test_reversal_history_is_not_falsely_counted_as_a_completed_trade(tmp_path):
     env.broker.deals[-1].entry = 2
     env.broker.deals[-1].volume = 0.2
     result = env.system.reconcile_history()
-    trade = next(row for row in env.system.journal.trades() if row["position_id"] == position_id)
+    trade = next(row for row in env.system.journal.trades()
+                 if row["position_id"] == position_id)
     assert result.trades_closed == 0
     assert trade["status"] == "unknown"
     env.system.close()
